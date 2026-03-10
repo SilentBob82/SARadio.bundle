@@ -1,0 +1,264 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "flowDisplayName": "SA Radio Stream Monitor",
+    "description": "Periodically checks South African radio stream URLs for availability and sends an alert email when a stream is unreachable.",
+    "author": "SARadio.bundle",
+    "version": "1.0.0"
+  },
+  "parameters": {
+    "$connections": {
+      "defaultValue": {},
+      "type": "Object"
+    },
+    "alertEmailAddress": {
+      "defaultValue": "admin@example.com",
+      "type": "String",
+      "metadata": {
+        "description": "Email address to receive stream-down alerts."
+      }
+    }
+  },
+  "triggers": {
+    "Recurrence": {
+      "type": "Recurrence",
+      "recurrence": {
+        "frequency": "Hour",
+        "interval": 1
+      }
+    }
+  },
+  "actions": {
+    "Initialize_StreamResults": {
+      "type": "InitializeVariable",
+      "inputs": {
+        "variables": [
+          {
+            "name": "StreamResults",
+            "type": "array",
+            "value": []
+          }
+        ]
+      },
+      "runAfter": {}
+    },
+    "Check_Jacaranda_942_FM": {
+      "type": "Http",
+      "inputs": {
+        "method": "GET",
+        "uri": "https://stream.iono.fm/e/258/icecast.audio",
+        "headers": {
+          "User-Agent": "SARadioMonitor/1.0"
+        },
+        "retryPolicy": {
+          "type": "fixed",
+          "count": 2,
+          "interval": "PT5S"
+        }
+      },
+      "runAfter": {
+        "Initialize_StreamResults": ["Succeeded"]
+      }
+    },
+    "Append_Jacaranda_Result": {
+      "type": "AppendToArrayVariable",
+      "inputs": {
+        "name": "StreamResults",
+        "value": {
+          "station": "Jacaranda 94.2 FM",
+          "url": "https://stream.iono.fm/e/258/icecast.audio",
+          "statusCode": "@outputs('Check_Jacaranda_942_FM')['statusCode']",
+          "isUp": "@lessOrEquals(outputs('Check_Jacaranda_942_FM')['statusCode'], 399)"
+        }
+      },
+      "runAfter": {
+        "Check_Jacaranda_942_FM": ["Succeeded", "Failed", "TimedOut"]
+      }
+    },
+    "Check_5FM": {
+      "type": "Http",
+      "inputs": {
+        "method": "GET",
+        "uri": "http://antfarm.co.za:80/5fm-stream",
+        "headers": {
+          "User-Agent": "SARadioMonitor/1.0"
+        },
+        "retryPolicy": {
+          "type": "fixed",
+          "count": 2,
+          "interval": "PT5S"
+        }
+      },
+      "runAfter": {
+        "Append_Jacaranda_Result": ["Succeeded"]
+      }
+    },
+    "Append_5FM_Result": {
+      "type": "AppendToArrayVariable",
+      "inputs": {
+        "name": "StreamResults",
+        "value": {
+          "station": "5FM",
+          "url": "http://antfarm.co.za:80/5fm-stream",
+          "statusCode": "@outputs('Check_5FM')['statusCode']",
+          "isUp": "@lessOrEquals(outputs('Check_5FM')['statusCode'], 399)"
+        }
+      },
+      "runAfter": {
+        "Check_5FM": ["Succeeded", "Failed", "TimedOut"]
+      }
+    },
+    "Check_702_Talk_Radio": {
+      "type": "Http",
+      "inputs": {
+        "method": "GET",
+        "uri": "http://playerservices.streamtheworld.com/api/livestream-redirect/TALK702AAC",
+        "headers": {
+          "User-Agent": "SARadioMonitor/1.0"
+        },
+        "retryPolicy": {
+          "type": "fixed",
+          "count": 2,
+          "interval": "PT5S"
+        }
+      },
+      "runAfter": {
+        "Append_5FM_Result": ["Succeeded"]
+      }
+    },
+    "Append_702_Result": {
+      "type": "AppendToArrayVariable",
+      "inputs": {
+        "name": "StreamResults",
+        "value": {
+          "station": "702 Talk Radio",
+          "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/TALK702AAC",
+          "statusCode": "@outputs('Check_702_Talk_Radio')['statusCode']",
+          "isUp": "@lessOrEquals(outputs('Check_702_Talk_Radio')['statusCode'], 399)"
+        }
+      },
+      "runAfter": {
+        "Check_702_Talk_Radio": ["Succeeded", "Failed", "TimedOut"]
+      }
+    },
+    "Check_RSG": {
+      "type": "Http",
+      "inputs": {
+        "method": "GET",
+        "uri": "http://antfarm.co.za:80/rsg-stream",
+        "headers": {
+          "User-Agent": "SARadioMonitor/1.0"
+        },
+        "retryPolicy": {
+          "type": "fixed",
+          "count": 2,
+          "interval": "PT5S"
+        }
+      },
+      "runAfter": {
+        "Append_702_Result": ["Succeeded"]
+      }
+    },
+    "Append_RSG_Result": {
+      "type": "AppendToArrayVariable",
+      "inputs": {
+        "name": "StreamResults",
+        "value": {
+          "station": "RSG",
+          "url": "http://antfarm.co.za:80/rsg-stream",
+          "statusCode": "@outputs('Check_RSG')['statusCode']",
+          "isUp": "@lessOrEquals(outputs('Check_RSG')['statusCode'], 399)"
+        }
+      },
+      "runAfter": {
+        "Check_RSG": ["Succeeded", "Failed", "TimedOut"]
+      }
+    },
+    "Filter_Down_Streams": {
+      "type": "Query",
+      "inputs": {
+        "from": "@variables('StreamResults')",
+        "where": "@equals(item()['isUp'], false)"
+      },
+      "runAfter": {
+        "Append_RSG_Result": ["Succeeded"]
+      }
+    },
+    "Condition_Any_Streams_Down": {
+      "type": "If",
+      "expression": {
+        "greater": [
+          "@length(body('Filter_Down_Streams'))",
+          0
+        ]
+      },
+      "actions": {
+        "Build_Alert_Table": {
+          "type": "Select",
+          "inputs": {
+            "from": "@body('Filter_Down_Streams')",
+            "select": {
+              "Station": "@item()['station']",
+              "URL": "@item()['url']",
+              "HTTP Status": "@item()['statusCode']"
+            }
+          }
+        },
+        "Create_HTML_Table": {
+          "type": "Table",
+          "inputs": {
+            "from": "@body('Build_Alert_Table')",
+            "format": "HTML"
+          },
+          "runAfter": {
+            "Build_Alert_Table": ["Succeeded"]
+          }
+        },
+        "Send_Alert_Email": {
+          "type": "ApiConnection",
+          "inputs": {
+            "host": {
+              "connection": {
+                "name": "@parameters('$connections')['office365']['connectionId']"
+              }
+            },
+            "method": "post",
+            "path": "/Mail",
+            "body": {
+              "To": "@parameters('alertEmailAddress')",
+              "Subject": "[ALERT] SA Radio Streams Down — @{utcNow('yyyy-MM-dd HH:mm')} UTC",
+              "Body": "<h2>SA Radio Stream Monitor</h2><p>The following stream(s) failed their availability check at <strong>@{utcNow('yyyy-MM-dd HH:mm:ss')} UTC</strong>:</p>@{body('Create_HTML_Table')}<p>Please verify the stream URLs in the SARadio.bundle plugin (<code>Contents/Code/__init__.py</code>) and update if necessary.</p><hr/><p style='color:grey;font-size:11px;'>Automated alert from Power Automate · SA Radio Stream Monitor flow</p>",
+              "IsHtml": true,
+              "Importance": "High"
+            }
+          },
+          "runAfter": {
+            "Create_HTML_Table": ["Succeeded"]
+          }
+        }
+      },
+      "else": {
+        "actions": {
+          "Log_All_Streams_OK": {
+            "type": "Compose",
+            "inputs": "All @{length(variables('StreamResults'))} SA Radio streams are reachable. Check time: @{utcNow('yyyy-MM-dd HH:mm:ss')} UTC"
+          }
+        }
+      },
+      "runAfter": {
+        "Filter_Down_Streams": ["Succeeded"]
+      }
+    }
+  },
+  "outputs": {
+    "streamResults": {
+      "type": "Array",
+      "value": "@variables('StreamResults')"
+    },
+    "downStreamCount": {
+      "type": "Integer",
+      "value": "@length(body('Filter_Down_Streams'))"
+    }
+  }
+}
